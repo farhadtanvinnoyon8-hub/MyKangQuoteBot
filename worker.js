@@ -739,8 +739,10 @@ async function handleKang(env, msg, args, lang) {
   let lastError = "";
   let totalInPack = 1;
 
-  for (let attempt = 0; attempt < 5; attempt++) {
-    packName = buildPackName(format, userId, packNum, botUsername);
+  for (let attempt = 0; attempt < 8; attempt++) {
+    packName = attempt === 7
+      ? buildPackName(format, userId, `${packNum}_${Date.now().toString(36).slice(-4)}`, botUsername)
+      : buildPackName(format, userId, packNum, botUsername);
     packTitle = buildPackTitle(user, format, packNum);
 
     const existing = await tg(env, "getStickerSet", { name: packName });
@@ -762,7 +764,7 @@ async function handleKang(env, msg, args, lang) {
         break;
       }
       lastError = addRes.description || "addStickerToSet failed";
-      if (/STICKERSET_TOO_FULL|STICKERS_TOO_MUCH/i.test(lastError)) {
+      if (/STICKERSET_TOO_FULL|STICKERS_TOO_MUCH|STICKERSET_INVALID|occupied|already taken/i.test(lastError)) {
         packNum += 1;
         continue;
       }
@@ -781,6 +783,10 @@ async function handleKang(env, msg, args, lang) {
         break;
       }
       lastError = createRes.description || "createNewStickerSet failed";
+      if (/STICKERSET_INVALID|occupied|already taken/i.test(lastError)) {
+        packNum += 1;
+        continue;
+      }
       break;
     }
   }
