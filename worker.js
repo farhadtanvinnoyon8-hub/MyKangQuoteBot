@@ -1,24 +1,18 @@
 /**
- * Quote (/q) + Kang Sticker Bot PRO (BEAST v2.0 — Cloudflare Workers + KV)
+ * Kang QuoteXBot — Public PRO v3.0 (Cloudflare Workers + KV)
  *
- * Features:
- *  - 6 Languages (per-user KV setting): bn, en, hi, ar, es, ru  (/lang)
- *  - Beast /q Quote Engine:
- *      • /q [theme] [r] [2-5]  (reply preview, multi-message quote, random/custom hex colors)
- *      • /theme                (save your personal default /q color)
- *      • Multi-endpoint fallback (quote.yuri.ly → bot.lyo.su)
- *      • Profile avatar + sender name + Telegram-style bubble
- *  - Beast /kang Pack Engine:
- *      • /kang [emoji...]      (multiple emojis supported, live X/120 or X/50 counter)
- *      • Auto separate packs: Static (WEBP), Video (WEBM), Animated (TGS)
- *      • Auto rollover to Pack #2, #3... when full
- *      • /settitle <name>      (rename your active static pack via setStickerSetTitle)
- *      • /delsticker           (remove a sticker from your pack)
- *      • /mypacks              (view all your packs with colored buttons)
- *      • /packinfo             (inspect any sticker's pack, format, emoji, link)
- *  - Owner Panel (/admin):
- *      • Live stats (users, quotes, kangs, packs)
- *      • Optional Force-Join channel (/setforce @channel | /setforce off)
+ * Public-Ready Features:
+ *  - Auto Language Detect (language_code → bn, en, hi, ar, es, ru; override via /lang)
+ *  - Anti-Spam Rate Limit (3s cooldown on /q & /kang; owner exempt)
+ *  - BEAST /q Engine: /q [theme] [r] [2-5] [random] [#hex] + /theme + dual API fallback
+ *  - BEAST /kang Engine: multi-emoji, live X/120 (or X/50) count, auto-rollover on full/STICKERSET_INVALID
+ *  - /newpack   : Start a brand-new fresh sticker pack anytime
+ *  - /checkpack : Check live server sticker count in your active pack
+ *  - /settitle  : Rename your active sticker pack
+ *  - /packinfo  : Inspect any sticker's pack, format, size & add link
+ *  - /mypacks   : List all your created sticker packs
+ *  - /delsticker: Remove a sticker from your pack
+ *  - Owner Panel (/admin): stats, /ban, /unban, /setforce, /setpromo
  *  - Official Telegram Bot API colored buttons (style: primary / success / danger)
  */
 
@@ -31,6 +25,7 @@ const MAX_STATIC_PACK = 120;
 const MAX_VIDEO_PACK = 120;
 const MAX_ANIMATED_PACK = 50;
 const RECENT_CHAT_MSGS = 12;
+const COOLDOWN_MS = 3000;
 
 const THEMES = {
   dark: "#1b1429",
@@ -49,24 +44,26 @@ const THEMES = {
 const LANGS = {
   bn: {
     label: "🇧🇩 বাংলা",
-    startTitle: "Quote + Kang Bot PRO",
+    startTitle: "Kang QuoteXBot PRO",
     startBody:
       "• <b>/q</b> — যেকোনো মেসেজে রিপ্লাই দিয়ে Quote স্টিকার বানাও\n" +
-      "  <i>থিম:</i> <code>/q white</code> • <code>/q blue</code> • <code>/q random</code> • <code>/q r</code> • <code>/q 3</code>\n" +
-      "• <b>/kang [ইমোজি]</b> — স্টিকার নিজের প্যাকে যোগ করো (মাল্টি ইমোজি সাপোর্ট)\n" +
-      "• <b>/packinfo</b> — যেকোনো স্টিকারের তথ্য ও প্যাক লিংক দেখো\n" +
-      "• <b>/settitle নাম</b> — তোমার স্টিকার প্যাকের নাম বদলাও\n" +
-      "• <b>/theme</b> — নিজের ডিফল্ট কোট কালার সেট করো\n" +
+      "  <i>অপশন:</i> <code>/q white</code> • <code>/q blue</code> • <code>/q random</code> • <code>/q r</code> • <code>/q 3</code>\n" +
+      "• <b>/kang [ইমোজি]</b> — স্টিকার নিজের প্যাকে যোগ করো\n" +
+      "• <b>/newpack</b> — নতুন ফ্রেশ স্টিকার প্যাক শুরু করো\n" +
+      "• <b>/checkpack</b> — প্যাকে মোট স্টিকার সংখ্যা চেক করো\n" +
+      "• <b>/packinfo</b> — যেকোনো স্টিকারের তথ্য ও লিংক দেখো\n" +
+      "• <b>/settitle নাম</b> — প্যাকের নাম বদলাও\n" +
+      "• <b>/theme</b> — ডিফল্ট কোট কালার সেট করো\n" +
       "• <b>/mypacks</b> — তোমার সব স্টিকার প্যাক দেখো\n" +
-      "• <b>/delsticker</b> — প্যাকের কোনো স্টিকার মুছে ফেলো\n" +
+      "• <b>/delsticker</b> — প্যাক থেকে স্টিকার মুছে ফেলো\n" +
       "• <b>/lang</b> — ভাষা পরিবর্তন করো",
     btnPacks: "📦 আমার প্যাক",
-    btnTheme: "🎨 ডিফল্ট থিম",
+    btnTheme: "🎨 থিম",
     btnLang: "🌐 ভাষা",
     btnHelp: "❓ থিম লিস্ট",
     btnAddPack: "➕ প্যাক অ্যাড করো",
     needReplyQ: "যেকোনো মেসেজে <b>Reply</b> দিয়ে <code>/q</code> লিখো!\nযেমন: <code>/q</code> • <code>/q white</code> • <code>/q r</code> • <code>/q 2</code>",
-    noTextQ: "এই মেসেজে কোনো টেক্সট বা ক্যাপশন নেই—টেক্সট আছে এমন মেসেজে <code>/q</code> দাও।",
+    noTextQ: "এই মেসেজে কোনো টেক্সট বা ক্যাপশন নেই।",
     qFailed: "Quote স্টিকার বানাতে একটু সমস্যা হয়েছে",
     qTip: "এই স্টিকারে Reply দিয়ে /kang লিখো!",
     qTipBtn: "🔥 Reply /kang",
@@ -96,14 +93,20 @@ const LANGS = {
     needReplyInfo: "যেকোনো স্টিকারে <b>Reply</b> দিয়ে <code>/packinfo</code> লিখো!",
     setTitleUsage: "ব্যবহার: <code>/settitle তোমার প্যাকের নাম</code>",
     setTitleOk: "✅ প্যাকের নাম আপডেট হয়েছে:",
+    cooldown: "⏳ একটু ধীরে! {s} সেকেন্ড পর আবার চেষ্টা করো।",
+    banned: "🚫 তোমাকে এই বট ব্যবহার থেকে ব্লক করা হয়েছে।",
+    newPackReady: "🆕 <b>নতুন ফ্রেশ প্যাক রেডি!</b>\nএবার যেকোনো স্টিকারে <code>/kang</code> দিলে নতুন <b>Pack #{n}</b> তৈরি হবে।",
+    checkPackText: "📦 <b>{title}</b>\n• সার্ভারে মোট স্টিকার: <b>{count}/{max}</b>\n• ফরম্যাট: <b>{format}</b>\n\n<i>অ্যাপে কম দেখালে Clear Cache দিয়ে আবার খোলো।</i>",
   },
   en: {
     label: "🇬🇧 English",
-    startTitle: "Quote + Kang Bot PRO",
+    startTitle: "Kang QuoteXBot PRO",
     startBody:
-      "• <b>/q</b> — Reply to any message to generate a Quote sticker\n" +
+      "• <b>/q</b> — Reply to any message to create a Quote sticker\n" +
       "  <i>Options:</i> <code>/q white</code> • <code>/q blue</code> • <code>/q random</code> • <code>/q r</code> • <code>/q 3</code>\n" +
-      "• <b>/kang [emoji]</b> — Add any sticker to your personal pack (multi-emoji supported)\n" +
+      "• <b>/kang [emoji]</b> — Add any sticker to your personal pack\n" +
+      "• <b>/newpack</b> — Start a fresh new sticker pack\n" +
+      "• <b>/checkpack</b> — Check live sticker count on Telegram servers\n" +
       "• <b>/packinfo</b> — Inspect any sticker's pack, format & link\n" +
       "• <b>/settitle Name</b> — Rename your active sticker pack\n" +
       "• <b>/theme</b> — Save your default quote theme\n" +
@@ -111,7 +114,7 @@ const LANGS = {
       "• <b>/delsticker</b> — Remove a sticker from your pack\n" +
       "• <b>/lang</b> — Change bot language",
     btnPacks: "📦 My Packs",
-    btnTheme: "🎨 Default Theme",
+    btnTheme: "🎨 Theme",
     btnLang: "🌐 Language",
     btnHelp: "❓ Themes",
     btnAddPack: "➕ Add Pack",
@@ -146,17 +149,23 @@ const LANGS = {
     needReplyInfo: "<b>Reply</b> to any sticker with <code>/packinfo</code>!",
     setTitleUsage: "Usage: <code>/settitle My Cool Pack</code>",
     setTitleOk: "✅ Pack title updated to:",
+    cooldown: "⏳ Slow down! Try again in {s}s.",
+    banned: "🚫 You are banned from using this bot.",
+    newPackReady: "🆕 <b>Fresh pack ready!</b>\nYour next <code>/kang</code> will create <b>Pack #{n}</b>.",
+    checkPackText: "📦 <b>{title}</b>\n• Live server count: <b>{count}/{max}</b>\n• Format: <b>{format}</b>\n\n<i>If your app shows fewer, Clear Cache in Telegram settings.</i>",
   },
   hi: {
     label: "🇮🇳 हिन्दी",
-    startTitle: "Quote + Kang Bot PRO",
+    startTitle: "Kang QuoteXBot PRO",
     startBody:
       "• <b>/q</b> — किसी भी मैसेज पर Reply देकर Quote स्टिकर बनाएं\n" +
       "  <i>थीम:</i> <code>/q white</code> • <code>/q blue</code> • <code>/q random</code> • <code>/q r</code> • <code>/q 3</code>\n" +
       "• <b>/kang [इमोजी]</b> — स्टिकर अपने पैक में जोड़ें\n" +
+      "• <b>/newpack</b> — नया पैक शुरू करें\n" +
+      "• <b>/checkpack</b> — पैक के स्टिकर की संख्या देखें\n" +
       "• <b>/packinfo</b> — स्टिकर पैक की जानकारी देखें\n" +
       "• <b>/settitle नाम</b> — पैक का नाम बदलें\n" +
-      "• <b>/theme</b> — डिफ़ॉल्ट कोट कलर सेट करें\n" +
+      "• <b>/theme</b> — डिफ़ॉल्ट थीम सेट करें\n" +
       "• <b>/mypacks</b> — अपने सभी पैक देखें\n" +
       "• <b>/delsticker</b> — पैक से स्टिकर हटाएं\n" +
       "• <b>/lang</b> — भाषा बदलें",
@@ -166,186 +175,208 @@ const LANGS = {
     btnHelp: "❓ थीम लिस्ट",
     btnAddPack: "➕ पैक जोड़ें",
     needReplyQ: "किसी भी मैसेज पर <b>Reply</b> देकर <code>/q</code> लिखें!",
-    noTextQ: "इस मैसेज में कोई टेक्स्ट या कैप्शन नहीं है।",
+    noTextQ: "इस मैसेज में कोई टेक्स्ट नहीं है।",
     qFailed: "Quote स्टिकर बनाने में समस्या आई",
     qTip: "इस स्टिकर पर /kang Reply दें!",
     qTipBtn: "🔥 Reply /kang",
-    needReplyKang: "किसी भी स्टिकर पर <b>Reply</b> देकर <code>/kang</code> लिखें!",
-    needStickerKang: "अभी केवल <b>स्टिकर</b> और <b>/q स्टिकर</b> <code>/kang</code> किए जा सकते हैं।",
-    kanging: "⏳ स्टिकर पैक में जोड़ा जा रहा है...",
+    needReplyKang: "किसी स्टिकर पर <b>Reply</b> देकर <code>/kang</code> लिखें!",
+    needStickerKang: "केवल <b>स्टिकर</b> और <b>/q स्टिकर</b> <code>/kang</code> किए जा सकते हैं।",
+    kanging: "⏳ स्टिकर जोड़ा जा रहा है...",
     kangCreated: "✅ <b>नया {format} पैक बन गया!</b>",
-    kangAdded: "✅ <b>स्टिकर आपके पैक में जुड़ गया!</b>",
+    kangAdded: "✅ <b>स्टिकर पैक में जुड़ गया!</b>",
     totalLabel: "कुल स्टिकर",
     emojiLabel: "इमोजी",
-    kangFail: "❌ पैक में जोड़ा नहीं जा सका",
-    startFirst: "पहले बॉट के DM में <b>/start</b> भेजें, फिर प्रयास करें।",
-    noPacks: "अभी आपका कोई पैक नहीं है! किसी स्टिकर पर <code>/kang</code> भेजें।",
+    kangFail: "❌ जोड़ा नहीं जा सका",
+    startFirst: "पहले बॉट के DM में <b>/start</b> भेजें।",
+    noPacks: "अभी आपका कोई पैक नहीं है!",
     myPacksTitle: "आपके स्टिकर पैक ({n}):",
     needReplyDel: "अपने पैक के स्टिकर पर <b>Reply</b> देकर <code>/delsticker</code> लिखें।",
     notYourPack: "⚠️ यह स्टिकर आपके पैक का नहीं है।",
-    delOk: "🗑 स्टिकर पैक से हटा दिया गया!",
+    delOk: "🗑 स्टिकर हटा दिया गया!",
     delFail: "❌ हटाया नहीं जा सका",
     langSaved: "✅ भाषा बदल गई:",
     langTitle: "🌐 <b>अपनी भाषा चुनें:</b>",
-    themeTitle: "🎨 <b>अपनी डिफ़ॉल्ट /q थीम चुनें:</b>\nवर्तमान: <b>{t}</b>",
-    themeSaved: "✅ डिफ़ॉल्ट थीम सेट हो गई:",
-    needForceJoin: "⚠️ बॉट इस्तेमाल करने के लिए पहले चैनल जॉइन करें:",
+    themeTitle: "🎨 <b>अपनी डिफ़ॉल्ट थीम चुनें:</b>\nवर्तमान: <b>{t}</b>",
+    themeSaved: "✅ थीम सेट हो गई:",
+    needForceJoin: "⚠️ पहले चैनल जॉइन करें:",
     joinBtn: "📢 चैनल जॉइन करें",
     joinedBtn: "✅ जॉइन कर लिया",
     notJoinedAlert: "पहले चैनल जॉइन करें!",
     needReplyInfo: "किसी स्टिकर पर <b>Reply</b> देकर <code>/packinfo</code> लिखें!",
     setTitleUsage: "उपयोग: <code>/settitle नया नाम</code>",
-    setTitleOk: "✅ पैक का नाम बदल गया:",
+    setTitleOk: "✅ नाम बदल गया:",
+    cooldown: "⏳ {s} सेकंड रुककर फिर कोशिश करें।",
+    banned: "🚫 आप इस बॉट से बैन हैं।",
+    newPackReady: "🆕 <b>नया पैक तैयार है!</b>\nअगले <code>/kang</code> पर <b>Pack #{n}</b> बनेगा।",
+    checkPackText: "📦 <b>{title}</b>\n• कुल स्टिकर: <b>{count}/{max}</b>\n• फॉर्मेट: <b>{format}</b>",
   },
   ar: {
     label: "🇸🇦 العربية",
-    startTitle: "Quote + Kang Bot PRO",
+    startTitle: "Kang QuoteXBot PRO",
     startBody:
       "• <b>/q</b> — رد على أي رسالة لصنع ملصق اقتباس\n" +
       "  <i>الألوان:</i> <code>/q white</code> • <code>/q blue</code> • <code>/q random</code> • <code>/q r</code> • <code>/q 3</code>\n" +
-      "• <b>/kang [إيموجي]</b> — أضف أي ملصق إلى حزمتك\n" +
-      "• <b>/packinfo</b> — عرض معلومات الملصق والحزمة\n" +
+      "• <b>/kang [إيموجي]</b> — أضف أي ملصق لحزمتك\n" +
+      "• <b>/newpack</b> — إنشاء حزمة جديدة\n" +
+      "• <b>/checkpack</b> — فحص عدد الملصقات الفعلي\n" +
+      "• <b>/packinfo</b> — معلومات الملصق\n" +
       "• <b>/settitle الاسم</b> — تغيير اسم الحزمة\n" +
-      "• <b>/theme</b> — اختيار لون الاقتباس الافتراضي\n" +
+      "• <b>/theme</b> — اللون الافتراضي\n" +
       "• <b>/mypacks</b> — عرض كل حزمك\n" +
-      "• <b>/delsticker</b> — حذف ملصق من حزمتك\n" +
+      "• <b>/delsticker</b> — حذف ملصق\n" +
       "• <b>/lang</b> — تغيير اللغة",
     btnPacks: "📦 حزمي",
     btnTheme: "🎨 اللون",
     btnLang: "🌐 اللغة",
     btnHelp: "❓ الألوان",
     btnAddPack: "➕ إضافة الحزمة",
-    needReplyQ: "قم بـ <b>الرد</b> على أي رسالة بـ <code>/q</code>!",
+    needReplyQ: "رد على أي رسالة بـ <code>/q</code>!",
     noTextQ: "لا يوجد نص في هذه الرسالة.",
-    qFailed: "فشل إنشاء ملصق الاقتباس",
+    qFailed: "فشل إنشاء الاقتباس",
     qTip: "رد على هذا الملصق بـ /kang!",
     qTipBtn: "🔥 Reply /kang",
-    needReplyKang: "قم بـ <b>الرد</b> على أي ملصق بـ <code>/kang</code>!",
-    needStickerKang: "يمكن إضافة <b>الملصقات</b> وملصقات <b>/q</b> فقط حالياً.",
-    kanging: "⏳ جاري إضافة الملصق...",
+    needReplyKang: "رد على أي ملصق بـ <code>/kang</code>!",
+    needStickerKang: "يمكن إضافة <b>الملصقات</b> وملصقات <b>/q</b> فقط.",
+    kanging: "⏳ جاري الإضافة...",
     kangCreated: "✅ <b>تم إنشاء حزمة {format} جديدة!</b>",
-    kangAdded: "✅ <b>تمت إضافة الملصق إلى حزمتك!</b>",
+    kangAdded: "✅ <b>تمت إضافة الملصق!</b>",
     totalLabel: "الإجمالي",
     emojiLabel: "إيموجي",
     kangFail: "❌ تعذرت الإضافة",
-    startFirst: "أرسل <b>/start</b> للبوت في الخاص أولاً ثم حاول مجدداً.",
-    noPacks: "لا توجد لديك حزم بعد! رد على أي ملصق بـ <code>/kang</code>.",
-    myPacksTitle: "حزم الملصقات الخاصة بك ({n}):",
+    startFirst: "أرسل <b>/start</b> للبوت في الخاص أولاً.",
+    noPacks: "لا توجد لديك حزم بعد!",
+    myPacksTitle: "حزمك ({n}):",
     needReplyDel: "رد على ملصق من حزمتك بـ <code>/delsticker</code>.",
     notYourPack: "⚠️ هذا الملصق ليس من حزمتك.",
-    delOk: "🗑 تم حذف الملصق!",
+    delOk: "🗑 تم الحذف!",
     delFail: "❌ تعذر الحذف",
     langSaved: "✅ تم تغيير اللغة:",
     langTitle: "🌐 <b>اختر لغتك:</b>",
-    themeTitle: "🎨 <b>اختر اللون الافتراضي لـ /q:</b>\nالحالي: <b>{t}</b>",
+    themeTitle: "🎨 <b>اختر اللون الافتراضي:</b>\nالحالي: <b>{t}</b>",
     themeSaved: "✅ تم حفظ اللون:",
     needForceJoin: "⚠️ يرجى الانضمام للقناة أولاً:",
     joinBtn: "📢 انضم للقناة",
     joinedBtn: "✅ انضممت",
     notJoinedAlert: "يرجى الانضمام أولاً!",
-    needReplyInfo: "رد على أي ملصق بـ <code>/packinfo</code>!",
-    setTitleUsage: "الاستخدام: <code>/settitle اسم الحزمة</code>",
-    setTitleOk: "✅ تم تحديث اسم الحزمة:",
+    needReplyInfo: "رد على ملصق بـ <code>/packinfo</code>!",
+    setTitleUsage: "الاستخدام: <code>/settitle الاسم</code>",
+    setTitleOk: "✅ تم التحديث:",
+    cooldown: "⏳ انتظر {s} ثانية.",
+    banned: "🚫 تم حظرك من استخدام البوت.",
+    newPackReady: "🆕 <b>حزمة جديدة جاهزة!</b>\nسيتم إنشاء <b>Pack #{n}</b>.",
+    checkPackText: "📦 <b>{title}</b>\n• العدد الفعلي: <b>{count}/{max}</b>\n• الصيغة: <b>{format}</b>",
   },
   es: {
     label: "🇪🇸 Español",
-    startTitle: "Quote + Kang Bot PRO",
+    startTitle: "Kang QuoteXBot PRO",
     startBody:
-      "• <b>/q</b> — Responde a un mensaje para crear un sticker de cita\n" +
+      "• <b>/q</b> — Responde a un mensaje para crear un sticker\n" +
       "  <i>Temas:</i> <code>/q white</code> • <code>/q blue</code> • <code>/q random</code> • <code>/q r</code> • <code>/q 3</code>\n" +
       "• <b>/kang [emoji]</b> — Añade un sticker a tu pack\n" +
+      "• <b>/newpack</b> — Crear un nuevo pack\n" +
+      "• <b>/checkpack</b> — Ver cantidad real en el servidor\n" +
       "• <b>/packinfo</b> — Info de cualquier sticker\n" +
-      "• <b>/settitle Nombre</b> — Cambia el nombre de tu pack\n" +
-      "• <b>/theme</b> — Elige tu tema por defecto\n" +
-      "• <b>/mypacks</b> — Ver todos tus packs\n" +
-      "• <b>/delsticker</b> — Borrar sticker de tu pack\n" +
+      "• <b>/settitle Nombre</b> — Renombrar pack\n" +
+      "• <b>/theme</b> — Tema por defecto\n" +
+      "• <b>/mypacks</b> — Ver tus packs\n" +
+      "• <b>/delsticker</b> — Borrar sticker\n" +
       "• <b>/lang</b> — Cambiar idioma",
     btnPacks: "📦 Mis Packs",
     btnTheme: "🎨 Tema",
     btnLang: "🌐 Idioma",
     btnHelp: "❓ Temas",
     btnAddPack: "➕ Añadir Pack",
-    needReplyQ: "<b>Responde</b> a cualquier mensaje con <code>/q</code>!",
+    needReplyQ: "¡Responde a un mensaje con <code>/q</code>!",
     noTextQ: "Este mensaje no tiene texto.",
     qFailed: "Error al crear la cita",
-    qTip: "¡Responde a este sticker con /kang!",
+    qTip: "¡Responde con /kang!",
     qTipBtn: "🔥 Reply /kang",
-    needReplyKang: "<b>Responde</b> a un sticker con <code>/kang</code>!",
-    needStickerKang: "Solo se pueden añadir <b>stickers</b> y citas <b>/q</b>.",
-    kanging: "⏳ Añadiendo sticker...",
+    needReplyKang: "¡Responde a un sticker con <code>/kang</code>!",
+    needStickerKang: "Solo <b>stickers</b> y citas <b>/q</b>.",
+    kanging: "⏳ Añadiendo...",
     kangCreated: "✅ <b>¡Nuevo pack {format} creado!</b>",
-    kangAdded: "✅ <b>¡Sticker añadido a tu pack!</b>",
+    kangAdded: "✅ <b>¡Sticker añadido!</b>",
     totalLabel: "Total",
     emojiLabel: "Emoji",
     kangFail: "❌ Error al añadir",
-    startFirst: "Envía <b>/start</b> por privado primero.",
-    noPacks: "¡Aún no tienes packs! Usa <code>/kang</code> en un sticker.",
+    startFirst: "Envía <b>/start</b> en privado primero.",
+    noPacks: "¡Aún no tienes packs!",
     myPacksTitle: "Tus Packs ({n}):",
-    needReplyDel: "Responde a un sticker de tu pack con <code>/delsticker</code>.",
-    notYourPack: "⚠️ Este sticker no es de tu pack.",
-    delOk: "🗑 ¡Sticker eliminado!",
-    delFail: "❌ No se pudo borrar",
-    langSaved: "✅ Idioma actualizado:",
+    needReplyDel: "Responde con <code>/delsticker</code>.",
+    notYourPack: "⚠️ No es de tu pack.",
+    delOk: "🗑 ¡Eliminado!",
+    delFail: "❌ Error",
+    langSaved: "✅ Idioma:",
     langTitle: "🌐 <b>Elige tu idioma:</b>",
-    themeTitle: "🎨 <b>Elige tu tema /q:</b>\nActual: <b>{t}</b>",
+    themeTitle: "🎨 <b>Elige tu tema:</b>\nActual: <b>{t}</b>",
     themeSaved: "✅ Tema guardado:",
     needForceJoin: "⚠️ Únete primero al canal:",
     joinBtn: "📢 Unirse",
     joinedBtn: "✅ Ya me uní",
-    notJoinedAlert: "¡Únete primero al canal!",
-    needReplyInfo: "Responde a un sticker con <code>/packinfo</code>!",
-    setTitleUsage: "Uso: <code>/settitle Nuevo Nombre</code>",
-    setTitleOk: "✅ Nombre actualizado:",
+    notJoinedAlert: "¡Únete primero!",
+    needReplyInfo: "Responde con <code>/packinfo</code>!",
+    setTitleUsage: "Uso: <code>/settitle Nombre</code>",
+    setTitleOk: "✅ Actualizado:",
+    cooldown: "⏳ Espera {s}s.",
+    banned: "🚫 Estás bloqueado.",
+    newPackReady: "🆕 <b>Nuevo pack listo!</b>\nPróximo: <b>Pack #{n}</b>.",
+    checkPackText: "📦 <b>{title}</b>\n• Total: <b>{count}/{max}</b>\n• Formato: <b>{format}</b>",
   },
   ru: {
     label: "🇷🇺 Русский",
-    startTitle: "Quote + Kang Bot PRO",
+    startTitle: "Kang QuoteXBot PRO",
     startBody:
       "• <b>/q</b> — Ответьте на сообщение для стикера-цитаты\n" +
       "  <i>Темы:</i> <code>/q white</code> • <code>/q blue</code> • <code>/q random</code> • <code>/q r</code> • <code>/q 3</code>\n" +
       "• <b>/kang [эмодзи]</b> — Добавить стикер в свой пак\n" +
+      "• <b>/newpack</b> — Начать новый пак\n" +
+      "• <b>/checkpack</b> — Проверить число стикеров на сервере\n" +
       "• <b>/packinfo</b> — Информация о стикере\n" +
-      "• <b>/settitle Имя</b> — Переименовать свой пак\n" +
-      "• <b>/theme</b> — Выбрать тему цитат по умолчанию\n" +
-      "• <b>/mypacks</b> — Все ваши паки\n" +
-      "• <b>/delsticker</b> — Удалить стикер из пака\n" +
+      "• <b>/settitle Имя</b> — Переименовать пак\n" +
+      "• <b>/theme</b> — Тема по умолчанию\n" +
+      "• <b>/mypacks</b> — Мои паки\n" +
+      "• <b>/delsticker</b> — Удалить стикер\n" +
       "• <b>/lang</b> — Сменить язык",
     btnPacks: "📦 Мои паки",
     btnTheme: "🎨 Тема",
     btnLang: "🌐 Язык",
     btnHelp: "❓ Темы",
     btnAddPack: "➕ Добавить пак",
-    needReplyQ: "<b>Ответьте</b> на сообщение командой <code>/q</code>!",
-    noTextQ: "В этом сообщении нет текста.",
+    needReplyQ: "Ответьте на сообщение командой <code>/q</code>!",
+    noTextQ: "Нет текста в сообщении.",
     qFailed: "Ошибка создания цитаты",
-    qTip: "Ответьте на этот стикер командой /kang!",
+    qTip: "Ответьте командой /kang!",
     qTipBtn: "🔥 Reply /kang",
-    needReplyKang: "<b>Ответьте</b> на стикер командой <code>/kang</code>!",
-    needStickerKang: "Можно добавлять только <b>стикеры</b> и цитаты <b>/q</b>.",
-    kanging: "⏳ Добавляем стикер...",
+    needReplyKang: "Ответьте на стикер командой <code>/kang</code>!",
+    needStickerKang: "Только <b>стикеры</b> и цитаты <b>/q</b>.",
+    kanging: "⏳ Добавляем...",
     kangCreated: "✅ <b>Создан новый {format} пак!</b>",
-    kangAdded: "✅ <b>Стикер добавлен в ваш пак!</b>",
+    kangAdded: "✅ <b>Стикер добавлен!</b>",
     totalLabel: "Всего",
     emojiLabel: "Эмодзи",
     kangFail: "❌ Ошибка добавления",
-    startFirst: "Сначала отправьте <b>/start</b> боту в ЛС.",
-    noPacks: "У вас пока нет паков! Используйте <code>/kang</code>.",
-    myPacksTitle: "Ваши стикерпаки ({n}):",
-    needReplyDel: "Ответьте на стикер из вашего пака командой <code>/delsticker</code>.",
-    notYourPack: "⚠️ Это не ваш стикерпак.",
-    delOk: "🗑 Стикер удалён!",
-    delFail: "❌ Не удалось удалить",
+    startFirst: "Сначала отправьте <b>/start</b> в ЛС.",
+    noPacks: "У вас пока нет паков!",
+    myPacksTitle: "Ваши паки ({n}):",
+    needReplyDel: "Ответьте командой <code>/delsticker</code>.",
+    notYourPack: "⚠️ Это не ваш пак.",
+    delOk: "🗑 Удалено!",
+    delFail: "❌ Ошибка",
     langSaved: "✅ Язык обновлён:",
     langTitle: "🌐 <b>Выберите язык:</b>",
-    themeTitle: "🎨 <b>Выберите тему /q:</b>\nТекущая: <b>{t}</b>",
+    themeTitle: "🎨 <b>Выберите тему:</b>\nТекущая: <b>{t}</b>",
     themeSaved: "✅ Тема сохранена:",
     needForceJoin: "⚠️ Сначала подпишитесь на канал:",
     joinBtn: "📢 Подписаться",
     joinedBtn: "✅ Готово",
     notJoinedAlert: "Сначала подпишитесь!",
-    needReplyInfo: "Ответьте на стикер командой <code>/packinfo</code>!",
+    needReplyInfo: "Ответьте командой <code>/packinfo</code>!",
     setTitleUsage: "Пример: <code>/settitle Мой Пак</code>",
-    setTitleOk: "✅ Название обновлено:",
+    setTitleOk: "✅ Обновлено:",
+    cooldown: "⏳ Подождите {s}с.",
+    banned: "🚫 Вы заблокированы.",
+    newPackReady: "🆕 <b>Новый пак готов!</b>\nСледующий: <b>Pack #{n}</b>.",
+    checkPackText: "📦 <b>{title}</b>\n• Всего: <b>{count}/{max}</b>\n• Формат: <b>{format}</b>",
   },
 };
 
@@ -357,7 +388,7 @@ export default {
     if (request.method === "GET" && path === "/health") {
       return json({
         ok: true,
-        bot: "Quote + Kang Sticker Bot PRO v2.0",
+        bot: "Kang QuoteXBot Public PRO v3.0",
         languages: Object.keys(LANGS),
         hasToken: Boolean(env.BOT_TOKEN),
         hasKV: Boolean(env.BOT_KV),
@@ -381,10 +412,12 @@ export default {
           { command: "start", description: "Start & menu" },
           { command: "q", description: "Reply to message to make Quote sticker" },
           { command: "kang", description: "Reply to sticker to add to your pack" },
+          { command: "newpack", description: "Start a fresh new sticker pack" },
+          { command: "checkpack", description: "Check live sticker count" },
           { command: "mypacks", description: "View all your sticker packs" },
           { command: "packinfo", description: "Inspect any sticker's pack" },
           { command: "settitle", description: "Rename your active sticker pack" },
-          { command: "theme", description: "Choose default /q color theme" },
+          { command: "theme", description: "Choose default /q theme" },
           { command: "lang", description: "Change language (6 languages)" },
           { command: "delsticker", description: "Remove sticker from your pack" },
         ],
@@ -412,7 +445,7 @@ export default {
       return new Response("OK", { status: 200 });
     }
 
-    return new Response("Quote + Kang Sticker Bot PRO v2.0 is running.", {
+    return new Response("Kang QuoteXBot Public PRO v3.0 is running.", {
       status: 200,
       headers: { "content-type": "text/plain; charset=utf-8" },
     });
@@ -424,17 +457,13 @@ export default {
 async function handleUpdate(update, env) {
   if (!env.BOT_TOKEN || !env.BOT_KV) return;
 
-  if (update.callback_query) {
-    await handleCallback(update.callback_query, env);
-    return;
-  }
+  if (update.callback_query) return handleCallback(update.callback_query, env);
 
   const msg = update.message;
   if (!msg || !msg.chat || !msg.from) return;
 
   await trackUser(env, msg.from);
 
-  // Cache light recent text message history per chat for multi-message /q 2..5
   if ((msg.text || msg.caption) && !(msg.text || "").startsWith("/")) {
     await pushChatMsg(env, msg);
   }
@@ -446,67 +475,93 @@ async function handleUpdate(update, env) {
   const cmd = firstToken.split("@")[0].toLowerCase();
   const args = rawText.slice(firstToken.length).trim();
 
-  // Optional Force-Join check (skips owner & /start /lang /admin /setforce)
   const isOwner = env.OWNER_ID && String(msg.from.id) === String(env.OWNER_ID).trim();
-  if (!isOwner && ["/q", "/kang", "/mypacks", "/packinfo", "/settitle"].includes(cmd)) {
-    const ok = await checkForceJoin(env, msg.from.id, msg.chat.id);
+  const lang = await getUserLang(env, msg.from);
+  const L = LANGS[lang] || LANGS.en;
+
+  // Ban check
+  if (!isOwner && (await env.BOT_KV.get(`ban:${msg.from.id}`))) {
+    return tg(env, "sendMessage", { chat_id: msg.chat.id, text: L.banned });
+  }
+
+  // Force-Join check
+  if (!isOwner && ["/q", "/kang", "/newpack", "/checkpack", "/mypacks", "/packinfo", "/settitle"].includes(cmd)) {
+    const ok = await checkForceJoin(env, msg.from.id, msg.chat.id, lang);
     if (!ok) return;
   }
 
-  const lang = await getUserLang(env, msg.from.id);
+  // Anti-spam cooldown on heavy actions
+  if (!isOwner && ["/q", "/kang"].includes(cmd)) {
+    const wait = await checkCooldown(env, msg.from.id);
+    if (wait > 0) {
+      return tg(env, "sendMessage", {
+        chat_id: msg.chat.id,
+        reply_to_message_id: msg.message_id,
+        text: L.cooldown.replace("{s}", wait),
+      });
+    }
+  }
 
   if (cmd === "/start" || cmd === "/help") return sendStartMenu(env, msg, lang);
   if (cmd === "/lang") return sendLangMenu(env, msg.chat.id, lang, msg.message_id);
   if (cmd === "/theme") return sendThemeMenu(env, msg.chat.id, msg.from.id, lang, msg.message_id);
   if (cmd === "/q") return handleQuote(env, msg, args, lang);
   if (cmd === "/kang") return handleKang(env, msg, args, lang);
+  if (cmd === "/newpack") return handleNewPack(env, msg, lang);
+  if (cmd === "/checkpack") return handleCheckPack(env, msg, lang);
   if (cmd === "/mypacks") return sendMyPacks(env, msg.chat.id, msg.from.id, lang, msg.message_id);
   if (cmd === "/packinfo") return handlePackInfo(env, msg, lang);
   if (cmd === "/settitle") return handleSetTitle(env, msg, args, lang);
   if (cmd === "/delsticker") return handleDeleteSticker(env, msg, lang);
-  if (cmd === "/admin") return handleAdmin(env, msg);
-  if (cmd === "/setforce") return handleSetForce(env, msg, args);
+
+  // Owner commands
+  if (isOwner) {
+    if (cmd === "/admin") return handleAdmin(env, msg);
+    if (cmd === "/ban") return handleBan(env, msg, args, true);
+    if (cmd === "/unban") return handleBan(env, msg, args, false);
+    if (cmd === "/setforce") return handleSetForce(env, msg, args);
+    if (cmd === "/setpromo") return handleSetPromo(env, msg, args);
+  }
 }
 
 /* ---------------- Menus ---------------- */
 
 async function sendStartMenu(env, msg, lang) {
-  const L = LANGS[lang] || LANGS.bn;
+  const L = LANGS[lang] || LANGS.en;
+  const rows = [
+    [btn(L.btnPacks, "mypacks", "primary"), btn(L.btnTheme, "theme_menu", "success")],
+    [btn(L.btnLang, "lang_menu", "primary"), btn(L.btnHelp, "help_themes", "primary")],
+  ];
+  const promo = await getJSON(env, "promo_btn");
+  if (promo?.text && promo?.url) {
+    rows.push([{ text: promo.text, url: promo.url, style: "success" }]);
+  }
+
   await tg(env, "sendMessage", {
     chat_id: msg.chat.id,
     text: `🎨 <b>${L.startTitle}</b>\n\n${L.startBody}`,
-    parse_mode: "HTML",
-    reply_markup: inlineKb([
-      [
-        btn(L.btnPacks, "mypacks", "primary"),
-        btn(L.btnTheme, "theme_menu", "success"),
-      ],
-      [
-        btn(L.btnLang, "lang_menu", "primary"),
-        btn(L.btnHelp, "help_themes", "primary"),
-      ],
-    ]),
-  });
-}
-
-async function sendLangMenu(env, chatId, currentLang, replyTo) {
-  const L = LANGS[currentLang] || LANGS.bn;
-  const rows = [
-    [btn(LANGS.bn.label, "setlang:bn", currentLang === "bn" ? "success" : "primary"), btn(LANGS.en.label, "setlang:en", currentLang === "en" ? "success" : "primary")],
-    [btn(LANGS.hi.label, "setlang:hi", currentLang === "hi" ? "success" : "primary"), btn(LANGS.ar.label, "setlang:ar", currentLang === "ar" ? "success" : "primary")],
-    [btn(LANGS.es.label, "setlang:es", currentLang === "es" ? "success" : "primary"), btn(LANGS.ru.label, "setlang:ru", currentLang === "ru" ? "success" : "primary")],
-  ];
-  await tg(env, "sendMessage", {
-    chat_id: chatId,
-    reply_to_message_id: replyTo || undefined,
-    text: L.langTitle,
     parse_mode: "HTML",
     reply_markup: inlineKb(rows),
   });
 }
 
+async function sendLangMenu(env, chatId, currentLang, replyTo) {
+  const L = LANGS[currentLang] || LANGS.en;
+  await tg(env, "sendMessage", {
+    chat_id: chatId,
+    reply_to_message_id: replyTo || undefined,
+    text: L.langTitle,
+    parse_mode: "HTML",
+    reply_markup: inlineKb([
+      [btn(LANGS.bn.label, "setlang:bn", currentLang === "bn" ? "success" : "primary"), btn(LANGS.en.label, "setlang:en", currentLang === "en" ? "success" : "primary")],
+      [btn(LANGS.hi.label, "setlang:hi", currentLang === "hi" ? "success" : "primary"), btn(LANGS.ar.label, "setlang:ar", currentLang === "ar" ? "success" : "primary")],
+      [btn(LANGS.es.label, "setlang:es", currentLang === "es" ? "success" : "primary"), btn(LANGS.ru.label, "setlang:ru", currentLang === "ru" ? "success" : "primary")],
+    ]),
+  });
+}
+
 async function sendThemeMenu(env, chatId, userId, lang, replyTo) {
-  const L = LANGS[lang] || LANGS.bn;
+  const L = LANGS[lang] || LANGS.en;
   const current = (await env.BOT_KV.get(`theme:${userId}`)) || "dark";
   const keys = ["dark", "white", "blue", "red", "green", "purple", "pink", "gold", "cyber"];
   const rows = [];
@@ -524,28 +579,18 @@ async function sendThemeMenu(env, chatId, userId, lang, replyTo) {
   });
 }
 
-/* ---------------- BEAST /q (Quote Sticker Engine) ---------------- */
+/* ---------------- Quote Engine ---------------- */
 
 async function handleQuote(env, msg, args, lang) {
-  const L = LANGS[lang] || LANGS.bn;
+  const L = LANGS[lang] || LANGS.en;
   const target = msg.reply_to_message;
   if (!target) {
-    return tg(env, "sendMessage", {
-      chat_id: msg.chat.id,
-      reply_to_message_id: msg.message_id,
-      text: L.needReplyQ,
-      parse_mode: "HTML",
-    });
+    return tg(env, "sendMessage", { chat_id: msg.chat.id, reply_to_message_id: msg.message_id, text: L.needReplyQ, parse_mode: "HTML" });
   }
 
   const baseText = target.text || target.caption || "";
   if (!baseText.trim()) {
-    return tg(env, "sendMessage", {
-      chat_id: msg.chat.id,
-      reply_to_message_id: msg.message_id,
-      text: L.noTextQ,
-      parse_mode: "HTML",
-    });
+    return tg(env, "sendMessage", { chat_id: msg.chat.id, reply_to_message_id: msg.message_id, text: L.noTextQ, parse_mode: "HTML" });
   }
 
   const savedTheme = (await env.BOT_KV.get(`theme:${msg.from.id}`)) || "dark";
@@ -568,14 +613,12 @@ async function handleQuote(env, msg, args, lang) {
     }
   }
 
-  // Build message objects (multi-message support using cached recent chat history)
-  let quoteMsgs = [];
+  const quoteMsgs = [];
   if (count > 1) {
     const cached = (await getJSON(env, `ch:${msg.chat.id}`)) || [];
     const idx = cached.findIndex((m) => m.id === target.message_id);
     if (idx !== -1) {
-      const slice = cached.slice(idx, idx + count);
-      for (const cm of slice) {
+      for (const cm of cached.slice(idx, idx + count)) {
         quoteMsgs.push({
           entities: [],
           avatar: true,
@@ -592,10 +635,7 @@ async function handleQuote(env, msg, args, lang) {
     const mObj = {
       entities: [],
       avatar: true,
-      from: {
-        id: Number(sender.id || target.chat.id || 1),
-        name: displayName(sender),
-      },
+      from: { id: Number(sender.id || target.chat.id || 1), name: displayName(sender) },
       text: baseText.slice(0, 500),
       replyMessage: {},
     };
@@ -682,28 +722,17 @@ async function handleQuote(env, msg, args, lang) {
   }
 }
 
-/* ---------------- BEAST /kang ---------------- */
+/* ---------------- Kang Engine ---------------- */
 
 async function handleKang(env, msg, args, lang) {
-  const L = LANGS[lang] || LANGS.bn;
+  const L = LANGS[lang] || LANGS.en;
   const target = msg.reply_to_message;
   if (!target) {
-    return tg(env, "sendMessage", {
-      chat_id: msg.chat.id,
-      reply_to_message_id: msg.message_id,
-      text: L.needReplyKang,
-      parse_mode: "HTML",
-    });
+    return tg(env, "sendMessage", { chat_id: msg.chat.id, reply_to_message_id: msg.message_id, text: L.needReplyKang, parse_mode: "HTML" });
   }
-
   const st = target.sticker;
   if (!st) {
-    return tg(env, "sendMessage", {
-      chat_id: msg.chat.id,
-      reply_to_message_id: msg.message_id,
-      text: L.needStickerKang,
-      parse_mode: "HTML",
-    });
+    return tg(env, "sendMessage", { chat_id: msg.chat.id, reply_to_message_id: msg.message_id, text: L.needStickerKang, parse_mode: "HTML" });
   }
 
   const botInfo = await getBotInfo(env);
@@ -725,8 +754,8 @@ async function handleKang(env, msg, args, lang) {
   const userPacks = await getUserPacks(env, userId);
   const botUsername = botInfo.username;
   let packNum = userPacks.counts?.[format] || 1;
-  let packName = buildPackName(format, userId, packNum, botUsername);
-  let packTitle = buildPackTitle(user, format, packNum);
+  let packName = "";
+  let packTitle = "";
 
   const inputSticker = {
     sticker: st.file_id,
@@ -752,11 +781,7 @@ async function handleKang(env, msg, args, lang) {
         packNum += 1;
         continue;
       }
-      const addRes = await tg(env, "addStickerToSet", {
-        user_id: userId,
-        name: packName,
-        sticker: inputSticker,
-      });
+      const addRes = await tg(env, "addStickerToSet", { user_id: userId, name: packName, sticker: inputSticker });
       if (addRes.ok) {
         totalInPack = currentLen + 1;
         packTitle = existing.result.title || packTitle;
@@ -799,8 +824,8 @@ async function handleKang(env, msg, args, lang) {
   userPacks.counts = userPacks.counts || {};
   userPacks.counts[format] = packNum;
   userPacks.list = userPacks.list || [];
-  const existingIdx = userPacks.list.findIndex((p) => p.name === packName);
-  if (existingIdx >= 0) userPacks.list[existingIdx].title = packTitle;
+  const idx = userPacks.list.findIndex((p) => p.name === packName);
+  if (idx >= 0) userPacks.list[idx].title = packTitle;
   else userPacks.list.unshift({ name: packName, title: packTitle, format, num: packNum });
   await setJSON(env, `packs:${userId}`, userPacks);
 
@@ -811,30 +836,69 @@ async function handleKang(env, msg, args, lang) {
   const formatLabel = format === "animated" ? "Animated" : format === "video" ? "Video" : "Static";
   const head = (createdNew ? L.kangCreated : L.kangAdded).replace("{format}", formatLabel);
 
-  const text =
-    `${head}\n` +
-    `📦 <b>${esc(packTitle)}</b>\n` +
-    `${L.totalLabel}: <b>${totalInPack}/${maxPerPack}</b> • ${L.emojiLabel}: ${emojiList.join(" ")}`;
-
-  await editMsg(env, msg.chat.id, statusMsg.result?.message_id, text, inlineKb([
+  const kbRows = [
     [{ text: L.btnAddPack, url: packUrl, style: "success" }],
     [btn(L.btnPacks, "mypacks", "primary")],
-  ]));
+  ];
+
+  await editMsg(
+    env,
+    msg.chat.id,
+    statusMsg.result?.message_id,
+    `${head}\n📦 <b>${esc(packTitle)}</b>\n${L.totalLabel}: <b>${totalInPack}/${maxPerPack}</b> • ${L.emojiLabel}: ${emojiList.join(" ")}`,
+    inlineKb(kbRows)
+  );
 }
 
-/* ---------------- /mypacks, /packinfo, /settitle, /delsticker ---------------- */
+/* ---------------- Pack Management Commands ---------------- */
+
+async function handleNewPack(env, msg, lang) {
+  const L = LANGS[lang] || LANGS.en;
+  const userPacks = await getUserPacks(env, msg.from.id);
+  userPacks.counts = userPacks.counts || {};
+  const next = (userPacks.counts.static || 0) + 1;
+  userPacks.counts.static = next;
+  await setJSON(env, `packs:${msg.from.id}`, userPacks);
+  await tg(env, "sendMessage", {
+    chat_id: msg.chat.id,
+    reply_to_message_id: msg.message_id,
+    text: L.newPackReady.replace("{n}", next),
+    parse_mode: "HTML",
+  });
+}
+
+async function handleCheckPack(env, msg, lang) {
+  const L = LANGS[lang] || LANGS.en;
+  const userPacks = await getUserPacks(env, msg.from.id);
+  const latest = (userPacks.list || [])[0];
+  if (!latest) {
+    return tg(env, "sendMessage", { chat_id: msg.chat.id, reply_to_message_id: msg.message_id, text: L.noPacks, parse_mode: "HTML" });
+  }
+  const set = await tg(env, "getStickerSet", { name: latest.name });
+  if (!set.ok || !set.result) {
+    return tg(env, "sendMessage", { chat_id: msg.chat.id, reply_to_message_id: msg.message_id, text: L.noPacks, parse_mode: "HTML" });
+  }
+  const max = latest.format === "animated" ? MAX_ANIMATED_PACK : latest.format === "video" ? MAX_VIDEO_PACK : MAX_STATIC_PACK;
+  const text = L.checkPackText
+    .replace("{title}", esc(set.result.title))
+    .replace("{count}", set.result.stickers?.length || 0)
+    .replace("{max}", max)
+    .replace("{format}", latest.format);
+  await tg(env, "sendMessage", {
+    chat_id: msg.chat.id,
+    reply_to_message_id: msg.message_id,
+    text,
+    parse_mode: "HTML",
+    reply_markup: inlineKb([[{ text: L.btnAddPack, url: `https://t.me/addstickers/${latest.name}`, style: "success" }]]),
+  });
+}
 
 async function sendMyPacks(env, chatId, userId, lang, replyTo) {
-  const L = LANGS[lang] || LANGS.bn;
+  const L = LANGS[lang] || LANGS.en;
   const userPacks = await getUserPacks(env, userId);
   const list = userPacks.list || [];
   if (!list.length) {
-    return tg(env, "sendMessage", {
-      chat_id: chatId,
-      reply_to_message_id: replyTo || undefined,
-      text: L.noPacks,
-      parse_mode: "HTML",
-    });
+    return tg(env, "sendMessage", { chat_id: chatId, reply_to_message_id: replyTo || undefined, text: L.noPacks, parse_mode: "HTML" });
   }
   const rows = list.slice(0, 12).map((p) => [
     { text: `📦 ${p.title} (${p.format})`, url: `https://t.me/addstickers/${p.name}`, style: "primary" },
@@ -849,94 +913,54 @@ async function sendMyPacks(env, chatId, userId, lang, replyTo) {
 }
 
 async function handlePackInfo(env, msg, lang) {
-  const L = LANGS[lang] || LANGS.bn;
+  const L = LANGS[lang] || LANGS.en;
   const st = msg.reply_to_message?.sticker;
   if (!st) {
-    return tg(env, "sendMessage", {
-      chat_id: msg.chat.id,
-      reply_to_message_id: msg.message_id,
-      text: L.needReplyInfo,
-      parse_mode: "HTML",
-    });
+    return tg(env, "sendMessage", { chat_id: msg.chat.id, reply_to_message_id: msg.message_id, text: L.needReplyInfo, parse_mode: "HTML" });
   }
   const format = st.is_animated ? "Animated (TGS)" : st.is_video ? "Video (WEBM)" : "Static (WEBP)";
   const kb = st.set_name
     ? inlineKb([[{ text: L.btnAddPack, url: `https://t.me/addstickers/${st.set_name}`, style: "success" }]])
     : undefined;
-
   await tg(env, "sendMessage", {
     chat_id: msg.chat.id,
     reply_to_message_id: msg.message_id,
-    text:
-      `🔎 <b>Sticker Info</b>\n` +
-      `• Format: <b>${format}</b>\n` +
-      `• Size: <b>${st.width}×${st.height}</b>\n` +
-      `• Emoji: ${st.emoji || "—"}\n` +
-      `• Pack: <code>${esc(st.set_name || "None")}</code>`,
+    text: `🔎 <b>Sticker Info</b>\n• Format: <b>${format}</b>\n• Size: <b>${st.width}×${st.height}</b>\n• Emoji: ${st.emoji || "—"}\n• Pack: <code>${esc(st.set_name || "None")}</code>`,
     parse_mode: "HTML",
     reply_markup: kb,
   });
 }
 
 async function handleSetTitle(env, msg, args, lang) {
-  const L = LANGS[lang] || LANGS.bn;
+  const L = LANGS[lang] || LANGS.en;
   const newTitle = args.trim().slice(0, 64);
   if (!newTitle) {
-    return tg(env, "sendMessage", {
-      chat_id: msg.chat.id,
-      reply_to_message_id: msg.message_id,
-      text: L.setTitleUsage,
-      parse_mode: "HTML",
-    });
+    return tg(env, "sendMessage", { chat_id: msg.chat.id, reply_to_message_id: msg.message_id, text: L.setTitleUsage, parse_mode: "HTML" });
   }
   const userPacks = await getUserPacks(env, msg.from.id);
   const target = (userPacks.list || [])[0];
   if (!target) {
-    return tg(env, "sendMessage", {
-      chat_id: msg.chat.id,
-      reply_to_message_id: msg.message_id,
-      text: L.noPacks,
-      parse_mode: "HTML",
-    });
+    return tg(env, "sendMessage", { chat_id: msg.chat.id, reply_to_message_id: msg.message_id, text: L.noPacks, parse_mode: "HTML" });
   }
   const res = await tg(env, "setStickerSetTitle", { name: target.name, title: newTitle });
   if (res.ok) {
     target.title = newTitle;
     await setJSON(env, `packs:${msg.from.id}`, userPacks);
-    await tg(env, "sendMessage", {
-      chat_id: msg.chat.id,
-      reply_to_message_id: msg.message_id,
-      text: `${L.setTitleOk} <b>${esc(newTitle)}</b>`,
-      parse_mode: "HTML",
-    });
+    await tg(env, "sendMessage", { chat_id: msg.chat.id, reply_to_message_id: msg.message_id, text: `${L.setTitleOk} <b>${esc(newTitle)}</b>`, parse_mode: "HTML" });
   } else {
-    await tg(env, "sendMessage", {
-      chat_id: msg.chat.id,
-      reply_to_message_id: msg.message_id,
-      text: `❌ ${esc(res.description || "Error")}`,
-      parse_mode: "HTML",
-    });
+    await tg(env, "sendMessage", { chat_id: msg.chat.id, reply_to_message_id: msg.message_id, text: `❌ ${esc(res.description || "Error")}`, parse_mode: "HTML" });
   }
 }
 
 async function handleDeleteSticker(env, msg, lang) {
-  const L = LANGS[lang] || LANGS.bn;
+  const L = LANGS[lang] || LANGS.en;
   const st = msg.reply_to_message?.sticker;
   if (!st) {
-    return tg(env, "sendMessage", {
-      chat_id: msg.chat.id,
-      reply_to_message_id: msg.message_id,
-      text: L.needReplyDel,
-      parse_mode: "HTML",
-    });
+    return tg(env, "sendMessage", { chat_id: msg.chat.id, reply_to_message_id: msg.message_id, text: L.needReplyDel, parse_mode: "HTML" });
   }
   const userPacks = await getUserPacks(env, msg.from.id);
   if (!(userPacks.list || []).some((p) => p.name === st.set_name)) {
-    return tg(env, "sendMessage", {
-      chat_id: msg.chat.id,
-      reply_to_message_id: msg.message_id,
-      text: L.notYourPack,
-    });
+    return tg(env, "sendMessage", { chat_id: msg.chat.id, reply_to_message_id: msg.message_id, text: L.notYourPack });
   }
   const res = await tg(env, "deleteStickerFromSet", { sticker: st.file_id });
   await tg(env, "sendMessage", {
@@ -947,62 +971,88 @@ async function handleDeleteSticker(env, msg, lang) {
   });
 }
 
-/* ---------------- Admin & Force-Join ---------------- */
+/* ---------------- Owner Admin Panel ---------------- */
 
 async function handleAdmin(env, msg) {
-  const ownerId = String(env.OWNER_ID || "").trim();
-  if (!ownerId || String(msg.from.id) !== ownerId) return;
   const stats = (await getJSON(env, "stats")) || {};
   const forceCh = (await env.BOT_KV.get("force_channel")) || "OFF";
+  const promo = await getJSON(env, "promo_btn");
   await tg(env, "sendMessage", {
     chat_id: msg.chat.id,
     text:
-      `📊 <b>Bot Stats (PRO v2.0)</b>\n\n` +
+      `📊 <b>Admin Panel (PRO v3.0)</b>\n\n` +
       `👥 Users: <b>${stats.users || 0}</b>\n` +
       `💬 Quotes: <b>${stats.quotes || 0}</b>\n` +
       `🔥 Kangs: <b>${stats.kangs || 0}</b>\n` +
       `📦 Packs: <b>${stats.packs || 0}</b>\n` +
-      `🔒 Force-Join: <code>${esc(forceCh)}</code>\n\n` +
-      `<i>Command:</i> <code>/setforce @channel</code> বা <code>/setforce off</code>`,
+      `🔒 Force-Join: <code>${esc(forceCh)}</code>\n` +
+      `📢 Promo Btn: <code>${esc(promo?.text || "OFF")}</code>\n\n` +
+      `<b>Commands:</b>\n` +
+      `<code>/setforce @channel</code> | <code>/setforce off</code>\n` +
+      `<code>/setpromo Join Channel | https://t.me/channel</code> | <code>/setpromo off</code>\n` +
+      `<code>/ban USER_ID</code> | <code>/unban USER_ID</code>`,
+    parse_mode: "HTML",
+  });
+}
+
+async function handleBan(env, msg, args, ban) {
+  const uid = args.trim().split(/\s+/)[0];
+  if (!uid || !/^\d+$/.test(uid)) {
+    return tg(env, "sendMessage", { chat_id: msg.chat.id, text: `ব্যবহার: <code>${ban ? "/ban" : "/unban"} USER_ID</code>`, parse_mode: "HTML" });
+  }
+  if (ban) await env.BOT_KV.put(`ban:${uid}`, "1");
+  else await env.BOT_KV.delete(`ban:${uid}`);
+  await tg(env, "sendMessage", {
+    chat_id: msg.chat.id,
+    text: ban ? `🚫 User <code>${uid}</code> banned.` : `✅ User <code>${uid}</code> unbanned.`,
     parse_mode: "HTML",
   });
 }
 
 async function handleSetForce(env, msg, args) {
-  const ownerId = String(env.OWNER_ID || "").trim();
-  if (!ownerId || String(msg.from.id) !== ownerId) return;
   const v = args.trim();
   if (!v || v.toLowerCase() === "off") {
     await env.BOT_KV.delete("force_channel");
-    return tg(env, "sendMessage", { chat_id: msg.chat.id, text: "✅ Force-Join বন্ধ করা হয়েছে।" });
+    return tg(env, "sendMessage", { chat_id: msg.chat.id, text: "✅ Force-Join OFF." });
   }
   await env.BOT_KV.put("force_channel", v);
+  await tg(env, "sendMessage", { chat_id: msg.chat.id, text: `🔒 Force-Join ON: <code>${esc(v)}</code>`, parse_mode: "HTML" });
+}
+
+async function handleSetPromo(env, msg, args) {
+  const v = args.trim();
+  if (!v || v.toLowerCase() === "off") {
+    await env.BOT_KV.delete("promo_btn");
+    return tg(env, "sendMessage", { chat_id: msg.chat.id, text: "✅ Promo button OFF." });
+  }
+  const parts = v.split("|");
+  if (parts.length < 2 || !/^https?:\/\//i.test(parts[1].trim())) {
+    return tg(env, "sendMessage", {
+      chat_id: msg.chat.id,
+      text: "ব্যবহার: <code>/setpromo Updates | https://t.me/YourChannel</code>",
+      parse_mode: "HTML",
+    });
+  }
+  await setJSON(env, "promo_btn", { text: parts[0].trim(), url: parts[1].trim() });
   await tg(env, "sendMessage", {
     chat_id: msg.chat.id,
-    text: `🔒 Force-Join চালু হয়েছে: <code>${esc(v)}</code>\n(বটকে ওই চ্যানেলে Admin করে নিও!)`,
+    text: `✅ Promo button set: <b>${esc(parts[0].trim())}</b>`,
     parse_mode: "HTML",
   });
 }
 
-async function checkForceJoin(env, userId, chatId) {
+async function checkForceJoin(env, userId, chatId, lang) {
   const forceCh = await env.BOT_KV.get("force_channel");
   if (!forceCh) return true;
   const member = await tg(env, "getChatMember", { chat_id: forceCh, user_id: userId });
-  const status = member?.result?.status;
-  if (["creator", "administrator", "member", "restricted"].includes(status)) return true;
+  if (["creator", "administrator", "member", "restricted"].includes(member?.result?.status)) return true;
 
-  const lang = await getUserLang(env, userId);
-  const L = LANGS[lang] || LANGS.bn;
+  const L = LANGS[lang] || LANGS.en;
   const url = forceCh.startsWith("@") ? `https://t.me/${forceCh.slice(1)}` : null;
   const rows = [];
   if (url) rows.push([{ text: L.joinBtn, url, style: "primary" }]);
   rows.push([btn(L.joinedBtn, "check_join", "success")]);
-
-  await tg(env, "sendMessage", {
-    chat_id: chatId,
-    text: L.needForceJoin,
-    reply_markup: inlineKb(rows),
-  });
+  await tg(env, "sendMessage", { chat_id: chatId, text: L.needForceJoin, reply_markup: inlineKb(rows) });
   return false;
 }
 
@@ -1012,8 +1062,8 @@ async function handleCallback(cq, env) {
   const data = cq.data || "";
   const userId = cq.from?.id;
   const chatId = cq.message?.chat?.id || userId;
-  const lang = await getUserLang(env, userId);
-  const L = LANGS[lang] || LANGS.bn;
+  const lang = await getUserLang(env, cq.from);
+  const L = LANGS[lang] || LANGS.en;
 
   if (data === "kang_tip") {
     return tg(env, "answerCallbackQuery", { callback_query_id: cq.id, text: L.qTip, show_alert: true });
@@ -1039,11 +1089,10 @@ async function handleCallback(cq, env) {
   if (data === "theme_menu") return sendThemeMenu(env, chatId, userId, lang);
 
   if (data.startsWith("setlang:")) {
-    const newLang = data.slice(8);
-    if (LANGS[newLang]) {
-      await env.BOT_KV.put(`lang:${userId}`, newLang);
-      const NL = LANGS[newLang];
-      await editMsg(env, chatId, cq.message?.message_id, `${NL.langSaved} <b>${NL.label}</b>`);
+    const nl = data.slice(8);
+    if (LANGS[nl]) {
+      await env.BOT_KV.put(`lang:${userId}`, nl);
+      await editMsg(env, chatId, cq.message?.message_id, `${LANGS[nl].langSaved} <b>${LANGS[nl].label}</b>`);
     }
     return;
   }
@@ -1068,6 +1117,25 @@ async function handleCallback(cq, env) {
 }
 
 /* ---------------- Helpers ---------------- */
+
+async function checkCooldown(env, userId) {
+  const key = `cd:${userId}`;
+  const last = Number((await env.BOT_KV.get(key)) || 0);
+  const now = Date.now();
+  if (now - last < COOLDOWN_MS) {
+    return Math.ceil((COOLDOWN_MS - (now - last)) / 1000);
+  }
+  await env.BOT_KV.put(key, String(now), { expirationTtl: 60 });
+  return 0;
+}
+
+async function getUserLang(env, user) {
+  const saved = await env.BOT_KV.get(`lang:${user.id}`);
+  if (saved && LANGS[saved]) return saved;
+  const code = String(user.language_code || "").toLowerCase().slice(0, 2);
+  if (LANGS[code]) return code;
+  return "en";
+}
 
 async function pushChatMsg(env, msg) {
   const key = `ch:${msg.chat.id}`;
@@ -1099,8 +1167,7 @@ function extractEmojis(str) {
 }
 
 function extractEmoji(str) {
-  const list = extractEmojis(str);
-  return list[0] || "";
+  return extractEmojis(str)[0] || "";
 }
 
 function displayName(u) {
@@ -1114,10 +1181,6 @@ function base64ToBytes(b64) {
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return bytes;
-}
-
-async function getUserLang(env, userId) {
-  return (await env.BOT_KV.get(`lang:${userId}`)) || "bn";
 }
 
 async function getUserAvatarUrl(env, userId) {
