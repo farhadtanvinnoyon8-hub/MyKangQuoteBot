@@ -1,5 +1,5 @@
 {
-  "name": "kang-quote-bot",
+  "name": "MyKangQuoteBot",
   "main": "worker.js",
   "compatibility_date": "2025-01-01",
   "kv_namespaces": [
