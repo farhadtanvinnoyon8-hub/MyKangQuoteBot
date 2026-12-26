@@ -719,4 +719,3 @@ async function setJSON(env, key, value, ttl) {
   const opts = ttl ? { expirationTtl: ttl } : undefined;
   await env.BOT_KV.put(key, JSON.stringify(value), opts);
 }
-```
