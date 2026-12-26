@@ -11,7 +11,7 @@
  *  - Official Telegram Bot API colored buttons (style: primary / success / danger)
  */
 
-const QUOTLY_API_URL = "https://bot.lyo.su/quote/generate";
+const QUOTLY_API_URLS = ["https://quote.yuri.ly/generate", "https://bot.lyo.su/quote/generate"];
 const MAX_STATIC_PACK = 120;
 const MAX_VIDEO_PACK = 120;
 const MAX_ANIMATED_PACK = 50;
@@ -244,23 +244,37 @@ async function handleQuote(env, msg, args) {
     messages: [messageObj],
   };
 
-  let stickerBytes;
-  try {
-    const qRes = await fetch(QUOTLY_API_URL, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    if (!qRes.ok) throw new Error(`QuotLy HTTP ${qRes.status}`);
-    const qJson = await qRes.json();
-    const b64 = qJson?.result?.image;
-    if (!qJson?.ok || !b64) throw new Error("Empty quote image");
-    stickerBytes = base64ToBytes(b64);
-  } catch (err) {
+  let stickerBytes = null;
+  let lastErr = "QuotLy unavailable";
+  for (const apiUrl of QUOTLY_API_URLS) {
+    try {
+      const qRes = await fetch(apiUrl, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!qRes.ok) {
+        lastErr = `QuotLy HTTP ${qRes.status}`;
+        continue;
+      }
+      const qJson = await qRes.json();
+      const b64 = qJson?.result?.image;
+      if (!qJson?.ok || !b64) {
+        lastErr = "Empty quote image";
+        continue;
+      }
+      stickerBytes = base64ToBytes(b64);
+      break;
+    } catch (err) {
+      lastErr = err?.message || "Fetch error";
+    }
+  }
+
+  if (!stickerBytes) {
     await tg(env, "sendMessage", {
       chat_id: msg.chat.id,
       reply_to_message_id: msg.message_id,
-      text: `⚠️ Quote স্টিকার বানাতে একটু সমস্যা হয়েছে (${esc(err.message)})। একটু পর আবার চেষ্টা করো।`,
+      text: `⚠️ Quote স্টিকার বানাতে একটু সমস্যা হয়েছে (${esc(lastErr)})। একটু পর আবার চেষ্টা করো।`,
       parse_mode: "HTML",
     });
     return;
