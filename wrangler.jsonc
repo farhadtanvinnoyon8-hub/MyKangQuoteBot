@@ -1,0 +1,11 @@
+{
+  "name": "kang-quote-bot",
+  "main": "worker.js",
+  "compatibility_date": "2025-01-01",
+  "kv_namespaces": [
+    {
+      "binding": "BOT_KV",
+      "id": "e18ea90a77474e89b393daa266a48f7e"
+    }
+  ]
+}
