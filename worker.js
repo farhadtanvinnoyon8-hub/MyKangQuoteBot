@@ -517,6 +517,7 @@ async function handleUpdate(update, env) {
   // Owner commands
   if (isOwner) {
     if (cmd === "/admin") return handleAdmin(env, msg);
+    if (cmd === "/users") return handleUsers(env, msg.chat.id, 0);
     if (cmd === "/ban") return handleBan(env, msg, args, true);
     if (cmd === "/unban") return handleBan(env, msg, args, false);
     if (cmd === "/setforce") return handleSetForce(env, msg, args);
@@ -990,9 +991,44 @@ async function handleAdmin(env, msg) {
       `<b>Commands:</b>\n` +
       `<code>/setforce @channel</code> | <code>/setforce off</code>\n` +
       `<code>/setpromo Join Channel | https://t.me/channel</code> | <code>/setpromo off</code>\n` +
-      `<code>/ban USER_ID</code> | <code>/unban USER_ID</code>`,
+      `<code>/users</code> | <code>/ban USER_ID</code> | <code>/unban USER_ID</code>`,
     parse_mode: "HTML",
+    reply_markup: inlineKb([[btn("👥 সাম্প্রতিক ইউজার লিস্ট", "users_page:0", "primary")]]),
   });
+}
+
+async function handleUsers(env, chatId, page = 0, editMsgId = null) {
+  const list = (await getJSON(env, "users:recent")) || [];
+  const perPage = 15;
+  const totalPages = Math.max(1, Math.ceil(list.length / perPage));
+  const safePage = Math.max(0, Math.min(page, totalPages - 1));
+  const slice = list.slice(safePage * perPage, safePage * perPage + perPage);
+
+  if (!slice.length) {
+    const emptyText = "👥 এখনো নতুন কোনো ইউজারের তথ্য রেকর্ড হয়নি। নতুন কেউ বট ব্যবহার করলেই এখানে দেখাবে!";
+    if (editMsgId) return editMsg(env, chatId, editMsgId, emptyText);
+    return tg(env, "sendMessage", { chat_id: chatId, text: emptyText });
+  }
+
+  const lines = slice.map((u, i) => {
+    const num = safePage * perPage + i + 1;
+    const uname = u.username ? ` (@${esc(u.username)})` : "";
+    const langTag = u.lang ? ` [${esc(u.lang)}]` : "";
+    const dt = u.joinedAt ? new Date(u.joinedAt).toISOString().slice(0, 10) : "";
+    return `${num}. <a href="tg://user?id=${u.id}">${esc(u.name || "User")}</a>${uname}${langTag}\n   🆔 <code>${u.id}</code>${dt ? ` • ${dt}` : ""}`;
+  });
+
+  const text =
+    `👥 <b>সাম্প্রতিক ইউজার (${list.length}জন) — পেজ ${safePage + 1}/${totalPages}</b>\n\n` +
+    lines.join("\n");
+
+  const nav = [];
+  if (safePage > 0) nav.push(btn("⬅️ আগের", `users_page:${safePage - 1}`, "primary"));
+  if (safePage < totalPages - 1) nav.push(btn("পরের ➡️", `users_page:${safePage + 1}`, "primary"));
+  const kb = nav.length ? inlineKb([nav]) : undefined;
+
+  if (editMsgId) return editMsg(env, chatId, editMsgId, text, kb);
+  return tg(env, "sendMessage", { chat_id: chatId, text, parse_mode: "HTML", reply_markup: kb });
 }
 
 async function handleBan(env, msg, args, ban) {
@@ -1083,6 +1119,12 @@ async function handleCallback(cq, env) {
   }
 
   await tg(env, "answerCallbackQuery", { callback_query_id: cq.id });
+
+  if (data.startsWith("users_page:")) {
+    if (!env.OWNER_ID || String(userId) !== String(env.OWNER_ID).trim()) return;
+    const pNum = Number(data.slice(11)) || 0;
+    return handleUsers(env, chatId, pNum, cq.message?.message_id);
+  }
 
   if (data === "mypacks") return sendMyPacks(env, chatId, userId, lang);
   if (data === "lang_menu") return sendLangMenu(env, chatId, lang);
@@ -1213,9 +1255,30 @@ async function getUserPacks(env, userId) {
 
 async function trackUser(env, user) {
   const key = `u:${user.id}`;
-  if (!(await env.BOT_KV.get(key))) {
-    await env.BOT_KV.put(key, "1");
+  const existing = await env.BOT_KV.get(key);
+  const info = {
+    id: user.id,
+    name: displayName(user).slice(0, 40),
+    username: user.username || "",
+    lang: String(user.language_code || "").toLowerCase().slice(0, 2) || "",
+    joinedAt: Date.now(),
+  };
+
+  if (!existing) {
+    await setJSON(env, key, info);
     await incStat(env, "users");
+    const recent = (await getJSON(env, "users:recent")) || [];
+    const filtered = recent.filter((x) => String(x.id) !== String(user.id));
+    filtered.unshift(info);
+    await setJSON(env, "users:recent", filtered.slice(0, 100));
+  } else if (existing === "1") {
+    // Upgrade legacy record into users:recent once
+    await setJSON(env, key, info);
+    const recent = (await getJSON(env, "users:recent")) || [];
+    if (!recent.some((x) => String(x.id) === String(user.id))) {
+      recent.unshift(info);
+      await setJSON(env, "users:recent", recent.slice(0, 100));
+    }
   }
 }
 
